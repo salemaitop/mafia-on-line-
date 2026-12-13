@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>لعبة المافيا</title>
+<style>
+body{margin:0;background:#17213a;color:#f2eee3;font:18px/1.6 Tahoma,sans-serif;text-align:center}
+main{max-width:420px;margin:auto;padding:24px}
+h1,h2{margin:12px 0}
+button,textarea{font:inherit;width:100%;box-sizing:border-box;padding:12px;margin:6px 0;border-radius:8px;border:0}
+button{background:#e2b44c;color:#17213a;font-weight:bold;cursor:pointer}
+meter{width:100%;height:24px}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+const app=document.getElementById('app');
+let players=[],timer,stream,ctx;
+const esc=s=>s.replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const alive=()=>players.filter(p=>p.alive);
+function screen(title,body,buttons){
+  app.innerHTML='<h2>'+title+'</h2>'+body;
+  buttons.forEach(([label,fn])=>{const b=document.createElement('button');b.textContent=label;b.onclick=fn;app.append(b)});
+}
+function setup(){
+  screen('لعبة المافيا','<p>اكتبوا الأسماء، كل اسم بسطر (4 على الأقل)</p><textarea id="n" rows="7"></textarea>',[['ابدأ',()=>{
+    const names=document.getElementById('n').value.split('\n').map(s=>s.trim()).filter(Boolean);
+    if(names.length<4)return alert('بدنا 4 لاعبين على الأقل');
+    const roles=Array(Math.max(1,Math.floor(names.length/4))).fill('مافيا');
+    roles.push('طبيب','محقق');
+    while(roles.length<names.length)roles.push('مواطن');
+    for(let i=roles.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[roles[i],roles[j]]=[roles[j],roles[i]]}
+    players=names.map((name,i)=>({name:esc(name),role:roles[i],alive:true}));
+    reveal(0);
+  }]]);
+}
+function reveal(i){
+  if(i===players.length)return night();
+  const p=players[i];
+  screen('أعطوا الجهاز لـ '+p.name,'',[['فرجيني دوري',()=>screen('دورك: '+p.role,'',[['خبّي',()=>reveal(i+1)]])]]);
+}
+function pick(title,list,done){
+  screen(title,'',list.map(p=>[p.name,()=>done(p)]));
+}
+function role(r,next,act){
+  const has=alive().some(p=>p.role===r);
+  if(!has)return next();
+  screen('الكل يغمّض، '+r+' يفتح','',[['جاهز',act]]);
+}
+function night(){
+  let target,saved;
+  const day=()=>{
+    let news='ما حدا مات الليلة';
+    if(target!==saved){target.alive=false;news='مات الليلة: '+target.name}
+    if(!over())screen('طلع الصبح','<p>'+news+'</p>',[['ابدأوا الحكي',()=>speak(0,alive())]]);
+  };
+  const detective=()=>role('محقق',day,()=>pick('مين بدك تحقق فيه؟',alive().filter(p=>p.role!=='محقق'),p=>
+    screen(p.name+(p.role==='مافيا'?' مافيا':' مش مافيا'),'',[['تمام',day]])));
+  const doctor=()=>role('طبيب',detective,()=>pick('مين بدك تحمي؟',alive(),p=>{saved=p;detective()}));
+  role('مافيا',doctor,()=>pick('مين الضحية؟',alive().filter(p=>p.role!=='مافيا'),p=>{target=p;doctor()}));
+}
+function closeMic(){
+  clearInterval(timer);
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  if(ctx)ctx.close();
+  stream=ctx=null;
+}
+function speak(i,list){
+  if(i===list.length)return pick('التصويت: مين بيطلع؟',alive(),p=>{
+    p.alive=false;
+    if(!over())screen('طلع '+p.name,'<p>كان دوره: '+p.role+'</p>',[['ليل جديد',night]]);
+  });
+  screen('دور '+list[i].name,'',[['افتح المايك',async()=>{
+    const next=()=>{closeMic();speak(i+1,list)};
+    screen(list[i].name+' عم يحكي','<h1 id="t">30</h1><p id="m">عم نفتح المايك…</p><meter id="v" max="100"></meter>',[['خلصت',next]]);
+    const t=document.getElementById('t'),m=document.getElementById('m'),v=document.getElementById('v');
+    let left=30,ticks=0,an;
+    timer=setInterval(()=>{
+      if(an){const d=new Uint8Array(an.fftSize);an.getByteTimeDomainData(d);v.value=Math.max(...d.map(x=>Math.abs(x-128)))}
+      if(++ticks%10===0){t.textContent=--left;if(!left)next()}
+    },100);
+    try{
+      const s=await navigator.mediaDevices.getUserMedia({audio:true});
+      if(!t.isConnected)return s.getTracks().forEach(x=>x.stop());
+      stream=s;ctx=new AudioContext();an=ctx.createAnalyser();
+      ctx.createMediaStreamSource(s).connect(an);
+      m.textContent='🎙️ المايك مفتوح';
+    }catch(e){m.textContent='ما قدرنا نفتح المايك، اسمحوا بالإذن من المتصفح'}
+  }]]);
+}
+function over(){
+  const m=alive().filter(p=>p.role==='مافيا').length;
+  const win=m===0?'فاز المواطنين':m>=alive().length-m?'فازت المافيا':'';
+  if(win)screen(win,'',[['لعبة جديدة',setup]]);
+  return !!win;
+}
+setup();
+</script>
+</body>
+</html>
