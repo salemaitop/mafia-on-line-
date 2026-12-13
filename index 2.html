@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>مافيا أونلاين</title>
+<style>
+body{margin:0;background:#17213a;color:#f2eee3;font:18px/1.6 Tahoma,sans-serif;text-align:center}
+main{max-width:420px;margin:auto;padding:20px}
+button,input{font:inherit;width:100%;box-sizing:border-box;padding:12px;margin:6px 0;border-radius:8px;border:0}
+button{background:#e2b44c;color:#17213a;font-weight:bold}
+li{list-style:none}ul{padding:0}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+</head>
+<body>
+<main id="app"></main>
+<script>
+const app=document.getElementById('app'),PRE='mafiasalem-';
+let peer,conn,mic,myName,code,isHost=false,calls={},audios=[];
+const el=(tag,text,parent=app)=>{const e=document.createElement(tag);e.textContent=text;parent.append(e);return e};
+const btn=(text,fn)=>{const b=el('button',text);b.onclick=fn;return b};
+
+function home(msg){
+  app.innerHTML='';
+  el('h1','مافيا أونلاين');
+  if(msg)el('p',msg);
+  const n=el('input','');n.placeholder='اسمك';n.maxLength=15;
+  const c=el('input','');c.placeholder='رمز الروم (للدخول)';
+  c.value=new URLSearchParams(location.search).get('r')||'';
+  const go=async host=>{
+    myName=n.value.trim();
+    code=host?Math.random().toString(36).slice(2,7).toUpperCase():c.value.trim().toUpperCase();
+    if(!myName||!code)return alert('اكتب اسمك ورمز الروم');
+    try{mic=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){return alert('لازم تسمح بالمايك')}
+    setMic(false);isHost=host;connect();
+  };
+  btn('اعمل روم جديد',()=>go(true));
+  btn('ادخل الروم',()=>go(false));
+}
+const setMic=on=>mic.getAudioTracks().forEach(t=>t.enabled=on);
+function play(call){
+  call.on('stream',s=>{const a=new Audio();a.autoplay=true;a.srcObject=s;a.play().catch(()=>{});audios.push(a)});
+}
+function connect(){
+  app.innerHTML='<h2>عم نوصل…</h2>';
+  peer=isHost?new Peer(PRE+code):new Peer();
+  peer.on('call',call=>{calls[call.peer]=call;call.answer(mic);play(call)});
+  peer.on('error',e=>{if(!players.length||!isHost)alert('مشكلة اتصال: '+e.type)});
+  peer.on('open',id=>{
+    if(isHost)return join(id,myName,null);
+    conn=peer.connect(PRE+code,{reliable:true});
+    conn.on('open',()=>conn.send({join:myName}));
+    conn.on('data',render);
+    conn.on('close',()=>home('انقطع الاتصال بالروم'));
+  });
+  if(isHost)peer.on('connection',k=>{
+    k.on('data',d=>d.join!==undefined?join(k.peer,d.join,k):act(k.peer,d.act));
+    k.on('close',()=>leave(k.peer));
+  });
+}
+const send=v=>isHost?act(peer.id,v):conn.send({act:v});
+
+function render(v){
+  app.innerHTML='';
+  el('p','رمز الروم: '+v.code);
+  if(v.role)el('p','دورك: '+v.role);
+  el('h2',v.title);
+  if(v.note)el('p',v.note);
+  setMic(v.mic);
+  if(v.mic)el('p','🎙️ مايكك مفتوح');
+  v.options.forEach(([val,label])=>btn(label,()=>send(val)));
+  const ul=el('ul','');
+  v.list.forEach(p=>el('li',(p.alive?'🙂 ':'💀 ')+p.name,ul));
+  if(v.lobby)btn('انسخ رابط الدعوة',()=>navigator.clipboard.writeText(location.origin+location.pathname+'?r='+v.code));
+  btn('🔊 شغّل الصوت',()=>audios.forEach(a=>a.play()));
+  v.list.forEach(p=>{
+    if(peer.id<p.id&&!calls[p.id]){calls[p.id]=peer.call(p.id,mic);play(calls[p.id])}
+  });
+}
+
+/* منطق اللعبة: بيشتغل على تلفون صاحب الروم */
+let players=[],phase='lobby',picks={},queue=[],timer,news='';
+const isMaf=r=>r==='المافيا'||r==='شيخ المافيا';
+const get=id=>players.find(p=>p.id===id);
+const alive=()=>players.filter(p=>p.alive);
+function join(id,name,k){
+  if(phase!=='lobby'){k.send({code,title:'اللعبة بلشت، استنى الجولة الجاية',options:[],list:[],mic:false});return}
+  players.push({id,name:String(name).slice(0,15),k,alive:true,role:''});
+  update();
+}
+function leave(id){
+  const p=get(id);if(!p)return;
+  if(phase==='lobby')players=players.filter(x=>x!==p);else p.alive=false;
+  if(phase==='night')checkNight();
+  else if(phase==='day'&&queue[0]===id)nextSpeaker();
+  else if(phase==='vote')checkVote();
+  update();
+}
+function view(p){
+  const v={code,role:p.role,title:'',note:'',options:[],mic:false,lobby:phase==='lobby',
+    list:players.map(({id,name,alive})=>({id,name,alive}))};
+  const choose=list=>v.options=list.map(x=>[x.id,x.name]);
+  if(phase==='lobby'){
+    v.title='بانتظار اللاعبين ('+players.length+')';v.mic=true;
+    if(p.id===peer.id){if(players.length>=4)v.options=[['start','ابدأ اللعبة']];else v.note='بدكم 4 على الأقل'}
+  }else if(phase==='night'){
+    v.title='الليل 🌙';v.note=news;
+    if(p.alive&&p.role!=='مواطن صالح'){
+      if(p.id in picks)v.note='تم اختيارك';
+      else{
+        v.title=isMaf(p.role)?'مين الضحية؟':p.role==='البنت'?'مين بدك تحمي؟':'مين بدك تحقق فيه؟';
+        choose(alive().filter(x=>p.role==='البنت'||(isMaf(p.role)?!isMaf(x.role):x!==p)));
+      }
+    }
+  }else if(phase==='day'){
+    const s=get(queue[0]);
+    v.title='دور '+s.name+' يحكي (30 ثانية)';v.note=(p.result||'')+' '+news;
+    if(s===p){v.mic=true;v.options=[['done','خلصت']]}
+  }else if(phase==='vote'){
+    v.title='التصويت: مين بيطلع؟';v.note=p.result||'';
+    if(p.alive&&!(p.id in picks))choose(alive().filter(x=>x!==p));
+  }else{
+    v.title=news;v.mic=true;v.note=players.map(x=>x.name+': '+x.role).join('، ');
+    if(p.id===peer.id)v.options=[['again','لعبة جديدة']];
+  }
+  return v;
+}
+function update(){players.forEach(p=>p.k?p.k.send(view(p)):render(view(p)))}
+function act(id,val){
+  const p=get(id);if(!p)return;
+  if(phase==='lobby'&&val==='start'&&id===peer.id&&players.length>=4)start();
+  else if(phase==='over'&&val==='again'&&id===peer.id){
+    players=players.filter(x=>!x.k||x.k.open);players.forEach(x=>{x.alive=true;x.role='';x.result=''});phase='lobby';news='';
+  }else if(phase==='day'&&val==='done'&&queue[0]===id)nextSpeaker();
+  else if(p.alive&&(phase==='night'||phase==='vote')&&get(val)?.alive&&!(id in picks)){
+    picks[id]=val;
+    phase==='night'?checkNight():checkVote();
+  }
+  update();
+}
+function start(){
+  const n=players.length,roles=['شيخ المافيا','البنت','الولد'];
+  for(let i=1;i<(n<6?1:Math.max(2,Math.floor(n/4)));i++)roles.push('المافيا');
+  while(roles.length<n)roles.push('مواطن صالح');
+  roles.sort(()=>Math.random()-.5);
+  players.forEach((p,i)=>p.role=roles[i]);
+  news='';night();
+}
+function night(){phase='night';picks={}}
+function checkNight(){
+  if(alive().some(p=>p.role!=='مواطن صالح'&&!(p.id in picks)))return;
+  const of=r=>alive().filter(p=>p.role===r);
+  const boss=of('شيخ المافيا')[0]||of('المافيا')[0];
+  const target=get(picks[boss?.id]),saved=picks[of('البنت')[0]?.id];
+  of('الولد').forEach(d=>{const s=get(picks[d.id]);d.result=s.name+(isMaf(s.role)?' مافيا!':' مش مافيا.')});
+  news='ما حدا مات الليلة';
+  if(target&&target.id!==saved){target.alive=false;news='مات الليلة: '+target.name}
+  if(over())return;
+  phase='day';queue=alive().map(p=>p.id);turn();
+}
+function turn(){clearTimeout(timer);timer=setTimeout(()=>{nextSpeaker();update()},30000)}
+function nextSpeaker(){
+  clearTimeout(timer);
+  do queue.shift();while(queue.length&&!get(queue[0])?.alive);
+  if(queue.length)turn();else{phase='vote';picks={}}
+}
+function checkVote(){
+  if(alive().some(p=>!(p.id in picks)))return;
+  const count={};alive().forEach(p=>count[picks[p.id]]=(count[picks[p.id]]||0)+1);
+  const top=Object.entries(count).sort((a,b)=>b[1]-a[1]);
+  news='تعادل، ما طلع حدا';
+  if(top[0]&&(!top[1]||top[0][1]>top[1][1])){const out=get(top[0][0]);out.alive=false;news='طلع '+out.name+' وكان '+out.role}
+  if(!over())night();
+}
+function over(){
+  const m=alive().filter(p=>isMaf(p.role)).length;
+  if(m&&m<alive().length-m)return false;
+  phase='over';clearTimeout(timer);news=m?'فازت المافيا':'فاز المواطنين';
+  return true;
+}
+home();
+</script>
+</body>
+</html>
