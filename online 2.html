@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>مافيا أونلاين</title>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;800&display=swap" rel="stylesheet">
+<style>
+body{margin:0;min-height:100vh;background:radial-gradient(circle at 80% 0,#5b2a86,#1a1440 45%,#0b0f24);background-attachment:fixed;color:#f6f3ff;font:18px/1.6 Cairo,Tahoma,sans-serif;text-align:center}
+main{max-width:420px;margin:auto;padding:20px}
+.logo{direction:ltr;font-size:34px;font-weight:800;letter-spacing:2px;background:linear-gradient(90deg,#c084fc,#22d3ee,#f472b6,#c084fc);background-size:200%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:glow 4s linear infinite}
+@keyframes glow{to{background-position:200%}}
+button,input{font:inherit;width:100%;box-sizing:border-box;padding:12px;margin:6px 0;border-radius:16px;border:1px solid #6d5bd0}
+input{background:#1d1a45;color:#fff;text-align:center}
+button{border:0;background:linear-gradient(90deg,#a78bfa,#22d3ee);color:#0b0f24;font-weight:800;box-shadow:0 4px 18px #7c3aed66}
+button:active{transform:scale(.97)}
+ul{padding:0}li{list-style:none;background:#ffffff14;border:1px solid #ffffff22;border-radius:14px;padding:8px;margin:6px 0}
+.code{font-size:42px;font-weight:800;letter-spacing:8px;direction:ltr;background:#6d5bd055;border-radius:18px;margin:8px 0}
+.vids{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}video{width:46%;max-width:190px;border-radius:14px;background:#000}[hidden]{display:none!important}
+.host{background:#0005;border:1px solid #22d3ee88;border-radius:18px;padding:10px}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+</head>
+<body>
+<div id="vids" class="vids"></div>
+<main id="app"></main>
+<script>
+const app=document.getElementById('app'),PRE='mafiasalem-';
+let peer,conn,mic,myName,code,isHost=false,calls={},vids={},cur,out,blank,cam,camKey='',camOn=false;
+const el=(tag,text,parent=app)=>{const e=document.createElement(tag);e.textContent=text;parent.append(e);return e};
+const btn=(text,fn)=>{const b=el('button',text);b.onclick=fn;return b};
+
+function home(msg){
+  app.innerHTML='';
+  el('div','SALEM AI').className='logo';
+  el('h2','🎭 مافيا أونلاين');
+  if(msg)el('p',msg);
+  const n=el('input','');n.placeholder='اسمك';n.maxLength=15;
+  const c=el('input','');c.placeholder='رمز الروم (للدخول)';
+  c.value=new URLSearchParams(location.search).get('r')||'';
+  const go=async host=>{
+    speak('أهلاً فيك');
+    myName=n.value.trim();
+    code=host?Math.random().toString(36).slice(2,7).toUpperCase():c.value.trim().toUpperCase();
+    if(!myName||!code)return alert('اكتب اسمك ورمز الروم');
+    try{mic=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){return alert('لازم تسمح بالمايك')}
+    setMic(false);makeOut();isHost=host;connect();
+  };
+  const make=btn('اعمل روم جديد',()=>go(true));
+  if(c.value)c.hidden=make.hidden=true;
+  btn('ادخل الروم',()=>go(false));
+}
+let lastSay='';
+function speak(text){
+  if(!window.speechSynthesis)return;
+  speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(text);u.lang='ar-SA';u.rate=.95;speechSynthesis.speak(u);
+}
+const setMic=on=>mic.getAudioTracks().forEach(t=>t.enabled=on);
+function makeOut(){
+  const c=document.createElement('canvas');c.width=c.height=2;c.getContext('2d').fillRect(0,0,2,2);
+  blank=c.captureStream(1).getVideoTracks()[0];
+  out=new MediaStream([mic.getAudioTracks()[0],blank]);
+}
+function tile(id){
+  if(!vids[id]){const e=document.createElement('video');e.autoplay=e.playsInline=true;e.hidden=true;document.getElementById('vids').append(e);vids[id]=e}
+  return vids[id];
+}
+/* كل لاعب بيبعت صوته وصورته بس للي مسموحلهم */
+function route(){
+  for(const [id,call] of Object.entries(calls)){
+    const pc=call?.peerConnection;if(!pc)continue;
+    if(!call.snd?.length)call.snd=pc.getSenders().filter(x=>x.track).map(x=>[x.track.kind,x]);
+    const ok=cur?.to?.includes(id);
+    call.snd.forEach(([kind,x])=>x.replaceTrack(ok?(kind==='audio'?mic.getAudioTracks()[0]:cam?.getVideoTracks()[0]||blank):null).catch(()=>{}));
+  }
+  for(const [id,e] of Object.entries(vids))e.hidden=!(id==='me'?cam:cur?.see?.includes(id));
+}
+function hook(id,call){
+  calls[id]=call;
+  call.on('stream',st=>{const e=tile(id);e.srcObject=st;e.play().catch(()=>{});route()});
+  route();
+}
+async function openCam(key){
+  camKey=key;
+  try{
+    const st=await navigator.mediaDevices.getUserMedia({video:{width:320,facingMode:'user'}});
+    if(!cur.ask||cur.say+cur.round!==key)return st.getTracks().forEach(t=>t.stop());
+    cam=st;const e=tile('me');e.muted=true;e.srcObject=st;e.play().catch(()=>{});
+    send({cam:true});render(cur);
+  }catch(e){alert('ما قدرنا نفتح الكاميرا')}
+}
+function stopCam(){
+  if(cam)cam.getTracks().forEach(t=>t.stop());
+  cam=null;
+}
+function connect(){
+  app.innerHTML='<h2>عم نوصل…</h2>';
+  peer=isHost?new Peer(PRE+code):new Peer();
+  peer.on('call',call=>{call.answer(out);hook(call.peer,call)});
+  peer.on('error',e=>{
+    if(!isHost&&e.type==='peer-unavailable'){peer.destroy();home('الروم مسكّر أو الرمز غلط. خلي صاحب الروم يفتح اللعبة وجرّب مرة تانية.')}
+    else if(!players.length||!isHost)alert('مشكلة اتصال: '+e.type);
+  });
+  navigator.wakeLock?.request('screen').catch(()=>{});
+  peer.on('open',id=>{
+    if(isHost)return join(id,myName,null);
+    conn=peer.connect(PRE+code,{reliable:true});
+    conn.on('open',()=>conn.send({join:myName}));
+    conn.on('data',render);
+    conn.on('close',()=>home('انقطع الاتصال بالروم'));
+  });
+  if(isHost)peer.on('connection',k=>{
+    k.on('data',d=>d.join!==undefined?join(k.peer,d.join,k):act(k.peer,d.act));
+    k.on('close',()=>leave(k.peer));
+  });
+}
+const send=v=>isHost?act(peer.id,v):conn.send({act:v});
+
+function render(v){
+  cur=v;
+  if(!v.ask&&cam){stopCam();setTimeout(()=>send({cam:false}))}
+  app.innerHTML='';
+  el('div','SALEM AI').className='logo';
+  if(v.say){
+    el('p','🤖 '+v.say).className='host';
+    if(v.say+v.round!==lastSay){lastSay=v.say+v.round;speak(v.say)}
+    btn('🔁 عيد كلام المقدّم',()=>speak(v.say));
+  }
+  const link=location.origin+location.pathname+'?r='+v.code;
+  if(v.lobby){
+    el('div',v.code).className='code';
+    btn('📤 شارك رابط الدعوة',()=>navigator.share?navigator.share({url:link}).catch(()=>{}):navigator.clipboard.writeText(link));
+  }else el('p','رمز الروم: '+v.code);
+  if(v.event)el('p',v.event);
+  if(v.role)el('p','دورك: '+v.role);
+  el('h2',v.title);
+  if(v.note)el('p',v.note);
+  setMic(v.mic);route();
+  if(v.mic)el('p','🎙️ مايكك مفتوح');
+  const key=v.say+v.round;
+  if(v.ask&&!cam&&camKey!==key){
+    el('p','📷 إجا دورك، بدك تفتح الكاميرا؟');
+    btn('إيه افتحها',()=>openCam(key));
+    btn('لا، بدون كاميرا',()=>{camKey=key;render(cur)});
+  }else if(cam)btn('سكّر الكاميرا',()=>{stopCam();send({cam:false});render(cur)});
+  v.options.forEach(([val,label])=>btn(label,()=>send(val)));
+  const ul=el('ul','');
+  const faces=['😎','🐼','🐯','🐻','🦁','🦊','🐺','🐸','🐵','🦉'];
+  v.list.forEach((p,i)=>el('li',(p.alive?faces[i%10]:'💀')+' '+p.name,ul));
+  btn('🔊 شغّل الصوت',()=>Object.values(vids).forEach(e=>e.play()));
+  v.list.forEach(p=>{
+    if(peer.id<p.id&&!calls[p.id])hook(p.id,peer.call(p.id,out));
+  });
+}
+
+/* منطق اللعبة: بيشتغل على تلفون صاحب الروم */
+let players=[],phase='lobby',picks={},queue=[],timer,news='',event='',round=0,step=0;
+const isMaf=r=>r==='المافيا'||r==='شيخ المافيا';
+const get=id=>players.find(p=>p.id===id);
+const alive=()=>players.filter(p=>p.alive);
+function join(id,name,k){
+  if(phase!=='lobby'){k.send({code,title:'اللعبة بلشت، استنى الجولة الجاية',options:[],list:[],mic:false});return}
+  players.push({id,name:String(name).slice(0,15),k,alive:true,role:''});
+  event='✅ '+String(name).slice(0,15)+' دخل الروم';
+  update();
+}
+function leave(id){
+  const p=get(id);if(!p)return;
+  event='🚪 '+p.name+' طلع';
+  if(phase==='lobby')players=players.filter(x=>x!==p);else p.alive=false;
+  if(phase==='night')checkNight();
+  else if(phase==='day'&&queue[0]===id)nextSpeaker();
+  else if(phase==='vote')checkVote();
+  update();
+}
+const actors=()=>alive().filter(p=>step===0?isMaf(p.role):p.role===(step===1?'البنت':'الولد'));
+function canSend(a,b){
+  if(a===b)return false;
+  if(phase==='lobby'||phase==='over')return true;
+  if(phase==='day')return a.id===queue[0];
+  if(phase==='vote')return a.alive;
+  return step===0&&a.alive&&b.alive&&isMaf(a.role)&&isMaf(b.role);
+}
+function view(p){
+  const v={code,event,round,say:'',role:p.role,title:'',note:'',options:[],mic:false,lobby:phase==='lobby',
+    list:players.map(({id,name,alive})=>({id,name,alive}))};
+  const choose=list=>v.options=list.map(x=>[x.id,x.name]);
+  if(phase==='lobby'){
+    v.title='بانتظار اللاعبين ('+players.length+')';v.mic=true;
+    if(p.id===peer.id){if(players.length>=4)v.options=[['start','ابدأ اللعبة']];else v.note='بدكم 4 على الأقل'}
+  }else if(phase==='night'){
+    v.title='الليل 🌙';v.note=news;
+    v.say=['الكل يغمّض عيونه. المافيا تفتح.','المافيا تغمّض. البنت تفتح.','البنت تغمّض. الولد يفتح.'][step];
+    if(actors().includes(p)){
+      v.ask=true;
+      if(step===0)v.note='فريقك: '+actors().map(x=>x.name).join('، ');
+      if(!(p.id in picks)){
+        v.title=['مين الضحية؟','مين بدك تحمي؟','مين بدك تحقق فيه؟'][step];
+        choose(alive().filter(x=>step===1||(step===0?!isMaf(x.role):x!==p)));
+      }else v.title='تم اختيارك';
+    }
+  }else if(phase==='day'){
+    const s=get(queue[0]);
+    v.title='دور '+s.name+' يحكي (30 ثانية)';v.note=(p.result||'')+' '+news;
+    v.say=(queue.length===alive().length?'الكل يفتح عيونه. '+news+'. ':'')+'دور '+s.name+'، تفضّل احكي.';
+    if(s===p){v.ask=true;v.options=[['done','خلصت']]}
+  }else if(phase==='vote'){
+    v.title='التصويت: مين بيطلع؟';v.say='الكل يفتح المايك. ناقشوا، وبعدين صوّتوا.';v.ask=p.alive;v.note=p.result||'';
+    if(p.alive&&!(p.id in picks))choose(alive().filter(x=>x!==p));
+  }else{
+    v.title=news;v.say='انتهت اللعبة. '+news;v.note=players.map(x=>x.name+': '+x.role).join('، ');
+    if(p.id===peer.id)v.options=[['again','لعبة جديدة']];
+  }
+  v.to=players.filter(x=>canSend(p,x)).map(x=>x.id);
+  v.see=players.filter(x=>x.cam&&canSend(x,p)).map(x=>x.id);
+  v.mic=v.to.length>0;
+  return v;
+}
+function update(){players.forEach(p=>p.k?p.k.send(view(p)):render(view(p)))}
+function act(id,val){
+  const p=get(id);if(!p)return;
+  if(typeof val?.cam==='boolean'){p.cam=val.cam;return update()}
+  if(phase==='lobby'&&val==='start'&&id===peer.id&&players.length>=4)start();
+  else if(phase==='over'&&val==='again'&&id===peer.id){
+    players=players.filter(x=>!x.k||x.k.open);players.forEach(x=>{x.alive=true;x.role='';x.result=''});phase='lobby';news='';
+  }else if(phase==='day'&&val==='done'&&queue[0]===id)nextSpeaker();
+  else if(p.alive&&(phase==='night'||phase==='vote')&&get(val)?.alive&&!(id in picks)&&(phase==='vote'||actors().includes(p))){
+    picks[id]=val;
+    phase==='night'?checkNight():checkVote();
+  }
+  update();
+}
+function start(){
+  const n=players.length,roles=['شيخ المافيا','البنت','الولد'];
+  for(let i=1;i<(n<6?1:Math.max(2,Math.floor(n/4)));i++)roles.push('المافيا');
+  while(roles.length<n)roles.push('مواطن صالح');
+  roles.sort(()=>Math.random()-.5);
+  players.forEach((p,i)=>p.role=roles[i]);
+  news='';night();
+}
+function night(){phase='night';picks={};round++;step=0;ghost()}
+/* إذا صاحب الدور ميت، المقدّم بينادي عليه وبيستنى شوي عشان ما ينكشف */
+function ghost(){
+  clearTimeout(timer);
+  if(!actors().length)timer=setTimeout(()=>{next();update()},6000);
+}
+function next(){
+  if(step<2){step++;ghost();checkNight()}else resolve();
+}
+function checkNight(){
+  if(actors().length&&actors().every(p=>p.id in picks))next();
+}
+function resolve(){
+  const of=r=>alive().filter(p=>p.role===r);
+  const boss=of('شيخ المافيا')[0]||of('المافيا')[0];
+  const target=get(picks[boss?.id]),saved=picks[of('البنت')[0]?.id];
+  of('الولد').forEach(d=>{const s=get(picks[d.id]);d.result=s.name+(isMaf(s.role)?' مافيا!':' مش مافيا.')});
+  news='ما حدا مات الليلة';
+  if(target&&target.id!==saved){target.alive=false;news='مات الليلة: '+target.name}
+  if(over())return;
+  phase='day';queue=alive().map(p=>p.id);turn();
+}
+function turn(){clearTimeout(timer);timer=setTimeout(()=>{nextSpeaker();update()},30000)}
+function nextSpeaker(){
+  clearTimeout(timer);
+  do queue.shift();while(queue.length&&!get(queue[0])?.alive);
+  if(queue.length)turn();else{phase='vote';picks={}}
+}
+function checkVote(){
+  if(alive().some(p=>!(p.id in picks)))return;
+  const count={};alive().forEach(p=>count[picks[p.id]]=(count[picks[p.id]]||0)+1);
+  const top=Object.entries(count).sort((a,b)=>b[1]-a[1]);
+  news='تعادل، ما طلع حدا';
+  if(top[0]&&(!top[1]||top[0][1]>top[1][1])){const out=get(top[0][0]);out.alive=false;news='طلع '+out.name+' وكان '+out.role}
+  if(!over())night();
+}
+function over(){
+  const m=alive().filter(p=>isMaf(p.role)).length;
+  if(m&&m<alive().length-m)return false;
+  phase='over';clearTimeout(timer);news=m?'فازت المافيا':'فاز المواطنين';
+  return true;
+}
+home();
+</script>
+</body>
+</html>
